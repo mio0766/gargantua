@@ -1,0 +1,888 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="icon" href="data:,">
+<title>GARGANTUA · 黑洞模拟器</title>
+<!--
+  光线在 Schwarzschild 时空中步进，旋转滑块控制吸积盘湍流。
+  自适应分辨率以 60 FPS 为目标，实际帧率随设备和画面变化。
+-->
+<style>
+:root {
+  color-scheme: dark;
+  --ink: #f4eada; --muted: #b9afa2; --accent: #f0bd7c;
+  --line: #ae87653a; --glass: #151210e8;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font: 14px/1.45 system-ui, "Microsoft YaHei", sans-serif;
+  background: #09090c; color: var(--ink);
+}
+* { box-sizing: border-box; }
+body { margin: 0; overflow: hidden; }
+button, input, summary { font: inherit; }
+button { border: 1px solid var(--line); color: var(--ink); background: #151211dd; cursor: pointer; }
+button:hover, button[aria-pressed="true"] { border-color: #d4a066; background: #332317e8; }
+button:focus-visible, input:focus-visible, summary:focus-visible, canvas:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 3px;
+}
+[hidden] { display: none !important; }
+#space { width: 100vw; height: 100dvh; display: block; touch-action: none; cursor: grab; outline-offset: -4px; }
+#space.drag { cursor: grabbing; }
+.top {
+  position: fixed; inset: max(20px, env(safe-area-inset-top)) clamp(14px, 3vw, 45px) auto;
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+  pointer-events: none;
+}
+.brand { text-shadow: 0 2px 14px #000, 0 0 20px #000; }
+h1, p { margin: 0; }
+h1 { font: 570 clamp(24px, 4.6vw, 65px)/1.08 Georgia, "Times New Roman", serif; letter-spacing: .11em; }
+.brand p { color: #d6bfa6; font: 11px var(--mono); letter-spacing: .09em; margin-top: 8px; }
+.actions { pointer-events: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.actions button, #restore { padding: 7px 10px; min-height: 34px; font-size: 12px; white-space: nowrap; }
+.hud {
+  position: fixed; right: clamp(14px, 3vw, 45px); bottom: max(20px, env(safe-area-inset-bottom));
+  width: min(302px, calc(100vw - 28px)); max-height: calc(100dvh - 125px); overflow: auto;
+  border: 1px solid var(--line); background: var(--glass); scrollbar-width: thin;
+}
+summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  list-style: none; padding: 11px 13px; cursor: pointer;
+}
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "＋"; color: var(--accent); }
+.hud[open] summary::after { content: "−"; }
+summary strong { font-weight: 620; font-size: 12px; }
+#perf { margin-left: auto; color: var(--accent); font: 11px var(--mono); }
+.controls { border-top: 1px solid var(--line); padding: 11px 12px 12px; display: grid; gap: 10px; }
+.presets { display: grid; gap: 4px; }
+.presets button { padding: 6px 8px; min-height: 31px; text-align: left; font-size: 12px; }
+.sliders { display: grid; gap: 5px; }
+.field { display: grid; grid-template-columns: 1fr 48px; gap: 1px 8px; align-items: center; color: var(--muted); font-size: 12px; }
+.field input { grid-column: 1 / -1; width: 100%; margin: 0; height: 13px; cursor: ew-resize; }
+input { accent-color: var(--accent); }
+.field output { color: var(--ink); text-align: right; font: 12px var(--mono); }
+.switches { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 9px; }
+.switches label { display: flex; gap: 3px; align-items: center; font-size: 11px; }
+#engine { color: var(--muted); font: 10px var(--mono); }
+.hint {
+  position: fixed; bottom: max(22px, env(safe-area-inset-bottom)); left: clamp(14px, 3vw, 45px);
+  color: #d0beb0; text-shadow: 0 1px 8px #000; pointer-events: none; font-size: 11px;
+}
+.hint b { color: var(--ink); font: 11px var(--mono); }
+#restore { opacity: 0; position: fixed; top: 12px; right: 12px; }
+#restore:hover, #restore:focus-visible { opacity: 1; }
+body.clean .chrome { display: none; }
+body:not(.clean) #restore { display: none; }
+#failure {
+  position: fixed; top: 48%; left: 50%; transform: translate(-50%,-50%); width: min(455px, calc(100vw - 30px));
+  border: 1px solid #7e6146; padding: 20px; background: #201815; box-shadow: 0 16px 70px #0009;
+}
+#failure h2 { font-size: 17px; margin: 0 0 8px; }
+#failure pre { white-space: pre-wrap; overflow: auto; max-height: 180px; font-size: 11px; color: #d4ba9e; }
+#failure button { padding: 6px 10px; }
+@media(max-width:630px) {
+  .top { flex-wrap: wrap; top: max(14px, env(safe-area-inset-top)); }
+  .brand p { font-size: 9px; letter-spacing: .02em; }
+  .hint { display: none; }
+  .hud { bottom: max(12px, env(safe-area-inset-bottom)); }
+}
+@media(hover:none) { #restore { opacity: .82; } }
+@media(prefers-reduced-motion:reduce) {
+  * { scroll-behavior: auto; }
+}
+</style>
+</head>
+<body>
+<canvas id="space" tabindex="0" aria-label="黑洞观测画面。拖动环绕，滚轮缩放，H 键隐藏控制。"></canvas>
+<header class="top chrome">
+  <div class="brand">
+    <h1>GARGANTUA</h1>
+    <p>广义相对论黑洞模拟器 · SCHWARZSCHILD</p>
+  </div>
+  <div class="actions">
+    <button id="cruise" type="button" aria-pressed="false">巡航</button>
+    <button id="sound" type="button" aria-pressed="false">启动声景</button>
+    <button id="cinema" type="button" title="H">纯享</button>
+  </div>
+</header>
+
+<details id="hud" class="hud chrome" open>
+  <summary><strong>观测控制</strong><span id="perf">正在初始化</span></summary>
+  <div class="controls">
+    <div class="presets" aria-label="预设机位">
+      <button type="button" data-view="0" aria-pressed="true">01 · 经典侧视吸积盘</button>
+      <button type="button" data-view="1" aria-pressed="false">02 · 贴近视界掠飞</button>
+      <button type="button" data-view="2" aria-pressed="false">03 · 极轴俯视漩涡</button>
+    </div>
+    <div id="sliders" class="sliders"></div>
+    <div class="switches">
+      <label><input id="adaptive" type="checkbox" checked> 自适应分辨率</label>
+      <label><input id="aligned" type="checkbox" checked> 对齐远源</label>
+    </div>
+    <p id="engine" role="status"></p>
+  </div>
+</details>
+<p class="hint chrome">拖动环绕　滚轮推进　<b>H</b> 隐藏界面</p>
+<button id="restore" type="button" title="H">显示界面</button>
+<section id="failure" hidden role="alert">
+  <h2>无法启动实时渲染</h2>
+  <p>可在支持 WebGL2 的浏览器中启用硬件加速后重试。</p>
+  <pre id="log"></pre>
+  <button id="retry" type="button">重新加载</button>
+</section>
+<script>
+"use strict";
+
+const traceSource = `#version 300 es
+precision highp float;
+in vec2 uv;
+out vec4 frag;
+
+uniform vec3 eye, rightAxis, upAxis, forwardAxis, beacon;
+uniform vec2 optics;
+uniform float rs, phase, doppler;
+uniform int packed;
+
+const int STEPS = 208;
+
+float hash(vec3 p) {
+  p = fract(p * .1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+vec3 hash3(vec3 p) {
+  return vec3(hash(p), hash(p + 19.2), hash(p + 37.7));
+}
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f*f*(3.0 - 2.0*f);
+  vec4 a = vec4(hash(i), hash(i+vec3(1,0,0)), hash(i+vec3(0,1,0)), hash(i+vec3(1,1,0)));
+  vec4 b = vec4(hash(i+vec3(0,0,1)), hash(i+vec3(1,0,1)), hash(i+vec3(0,1,1)), hash(i+vec3(1,1,1)));
+  vec4 c = mix(a, b, f.z);
+  return mix(mix(c.x,c.y,f.x), mix(c.z,c.w,f.x), f.y);
+}
+float fbm(vec3 p) {
+  return .56*noise3(p) + .28*noise3(p*2.04 + 13.1) + .16*noise3(p*4.13 - 9.2);
+}
+
+// Schwarzschild 的各向同性光学度规，n = (1+a/r)^3 / (1-a/r)，a = Rs/4。
+vec3 acceleration(vec3 p, vec3 d) {
+  float r = length(p), a = .25*rs;
+  float x = min(.989, a/r);
+  vec3 gradient = -x * (3.0/(1.0+x) + 1.0/(1.0-x)) * p/(r*r);
+  return gradient - d*dot(d, gradient);
+}
+float arealRadius(float r) {
+  float f = 1.0 + .25*rs/r;
+  return r*f*f;
+}
+vec3 blackbody(float kelvin) {
+  vec3 lambda = vec3(.645, .545, .455);
+  vec3 exponent = vec3(14387.77)/(lambda*clamp(kelvin, 1050.0, 32000.0));
+  vec3 light = 1.0 / (pow(lambda,vec3(5.0)) * (exp(exponent)-1.0));
+  return light/max(max(light.r,light.g),light.b);
+}
+
+void plasma(vec3 a, vec3 b, vec3 toward, float inner, float outer, float observer,
+            inout vec3 radiance, inout float transmittance) {
+  vec3 delta = b-a;
+  float slab = .77;
+  if (min(a.y,b.y) > slab || max(a.y,b.y) < -slab) return;
+  float t0 = 0.0, t1 = 1.0;
+  if (abs(delta.y) > 1e-5) {
+    float y0 = (-slab-a.y)/delta.y, y1 = (slab-a.y)/delta.y;
+    t0 = max(0.0,min(y0,y1)); t1 = min(1.0,max(y0,y1));
+  }
+  vec3 p = mix(a,b,.5*(t0+t1));
+  float r = length(p.xz);
+  if (r < inner || r > outer || t1 <= t0) return;
+  float h = .038*rs + .013*r;
+  if (abs(delta.y) > 1e-5) {
+    float y0 = (-3.0*h-a.y)/delta.y, y1 = (3.0*h-a.y)/delta.y;
+    t0 = max(t0,min(y0,y1)); t1 = min(t1,max(y0,y1));
+  }
+  if (t1 <= t0) return;
+  p = mix(a,b,.5*(t0+t1));
+  r = length(p.xz);
+  if (r < inner || r > outer) return;
+
+  float ratio = inner/r;
+  float swirl = atan(p.z,p.x) + 1.37*log(r/inner) - phase*pow(ratio,1.5);
+  vec2 stream = vec2(cos(swirl),sin(swirl));
+  vec3 domain = vec3(3.8*stream, r*1.52+p.y*.85);
+  float eddy = fbm(domain);
+  float bands = .5+.5*sin(11.7*r + 14.0*eddy + 2.8*sin(5.0*swirl+2.5*eddy));
+  float strands = pow(clamp(.69*eddy+.31*bands,0.0,1.0),2.55);
+  float edges = smoothstep(inner,inner+.37*rs,r)*(1.0-smoothstep(outer-2.85,outer,r));
+  vec3 y = vec3(a.y+delta.y*t0,p.y,a.y+delta.y*t1)/h;
+  float column = dot(exp(-.5*y*y),vec3(1,4,1))/6.0;
+  float tau = length(delta)*(t1-t0)*column*edges*(.17+2.35*strands);
+  float opacity = 1.0-exp(-tau);
+
+  float rr = arealRadius(r);
+  float speed = sqrt(.5*rs/(rr-rs));
+  vec3 orbital = vec3(-p.z,0.0,p.x)/r;
+  float shift = sqrt(1.0-speed*speed)/(1.0-speed*dot(orbital,toward));
+  float gravity = sqrt((1.0-rs/rr)/observer);
+  float g = pow(shift,doppler)*gravity;
+  float temperature = 15400.0*pow(ratio,1.32)*g;
+  float intensity = (.48+7.2*pow(ratio,2.60))*(.36+2.75*strands)*pow(g,4.0);
+  radiance += transmittance*opacity*blackbody(temperature)*intensity;
+  transmittance *= 1.0-opacity;
+}
+
+vec3 starGroup(vec3 d, float scale, float seed) {
+  vec3 p = d*scale + vec3(seed,seed*.37,seed*.62);
+  vec3 id = floor(p);
+  vec3 offset = .13+.74*hash3(id);
+  float rng = hash(id+59.4);
+  float radius = mix(.035,.17,rng*rng);
+  float r = length(fract(p)-offset);
+  float core = 1.0-smoothstep(.13*radius,radius,r);
+  float wing = max(0.0,1.0-r/(2.6*radius));
+  float magnitude = .075+1.8*pow(rng,9.0);
+  vec3 tint = mix(vec3(.52,.71,1.0),vec3(1.0,.68,.38),hash(id+5.2));
+  return tint * (core+magnitude*.18*wing*wing)*magnitude;
+}
+
+vec3 sky(vec3 d) {
+  float dust = fbm(d*9.1+vec3(-8.2,4.0,12.0));
+  float wisps = fbm(17.0*d + 1.6*dust);
+  float band = dot(d,normalize(vec3(.26,.92,.23))) + (dust-.5)*.34;
+  float galaxy = exp(-11.0*abs(band))*(.36+.64*wisps);
+  vec3 space = vec3(.00095,.0011,.00145);
+  space += galaxy*mix(vec3(.011,.023,.035),vec3(.058,.026,.013),dust)*(.35+.65*dust);
+  space += vec3(.004,.006,.009)*smoothstep(.25,.81,wisps);
+  space += starGroup(d,49.0,24.1) + .47*starGroup(d,112.0,3.5);
+  float separation = length(d-beacon);
+  float core = exp(-pow(separation/.0115,2.0));
+  float gas = exp(-pow(separation/.074,2.0));
+  space += core*vec3(.51,.49,.45) + gas*vec3(.012,.016,.025);
+  return space;
+}
+
+vec4 outputColor(vec3 color) {
+  color = max(color,vec3(0));
+  if (packed == 0) return vec4(color,1);
+  float m = clamp(ceil(max(max(color.r,color.g),color.b)*255.0/64.0)/255.0,1.0/255.0,1.0);
+  return vec4(clamp(color/(64.0*m),0.0,1.0),m);
+}
+
+void main() {
+  vec2 f = (2.0*uv-1.0)*vec2(optics.x,1.0)*(.5*optics.y);
+  vec3 p = eye;
+  vec3 d = normalize((1.0-dot(f,f))*forwardAxis+2.0*(f.x*rightAxis+f.y*upAxis));
+  vec3 radiance = vec3(0);
+  float transmittance = 1.0;
+  float initialRadius = length(eye);
+  float outer = 12.9, inner = 2.474745*rs;
+  float observer = max(.016,1.0-rs/arealRadius(initialRadius));
+  float far = max(30.0,initialRadius+5.0);
+  bool escaped = false;
+
+  for (int i=0;i<STEPS;i++) {
+    float r = length(p);
+    if (r < .257*rs || transmittance < .008) break;
+    if (r > far && dot(d,p) > 0.0) {
+      escaped = true;
+      break;
+    }
+    float ds = clamp(.132*(r-.24*rs),.017*rs,2.7);
+    if (r < outer+1.25 && abs(p.y) < .7+1.15*ds && r > inner-.6) {
+      ds = min(ds,.14+.022*r);
+    }
+    vec3 midD = normalize(d+.5*ds*acceleration(p,d));
+    vec3 midP = p+.5*ds*d;
+    vec3 q = p+ds*midD;
+    if (r < outer+2.9 && (abs(p.y)<.8+ds)) {
+      plasma(p,q,-midD,inner,outer,observer,radiance,transmittance);
+    }
+    d = normalize(d+ds*acceleration(midP,midD));
+    p = q;
+  }
+  if (escaped) {
+    // 一阶无穷远尾项，积分步进继续至远场后求剩余偏转。
+    float r = length(p), z = dot(p,d);
+    d = normalize(d-rs*(p-z*d)/(r*(r+z)));
+    radiance += transmittance*sky(d);
+  }
+  frag = outputColor(radiance);
+}
+`;
+
+const postSource = `#version 300 es
+precision highp float;
+in vec2 uv;
+out vec4 frag;
+uniform sampler2D image, bloom;
+uniform vec2 texel;
+uniform float exposure;
+uniform int pass, packed;
+
+vec3 unpackHDR(vec4 p) { return p.rgb*(packed == 1 ? 64.0*p.a : 1.0); }
+vec3 sampleHDR(vec2 p) { return unpackHDR(texture(image,p)); }
+vec4 encode(vec3 c) {
+  if (packed == 0) return vec4(c,1);
+  float m=clamp(ceil(max(max(c.r,c.g),c.b)*255.0/64.0)/255.0,1.0/255.0,1.0);
+  return vec4(clamp(c/(64.0*m),0.0,1.0),m);
+}
+vec3 aces(vec3 x) {
+  return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.0,1.0);
+}
+vec3 gammaSRGB(vec3 c) {
+  return mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-.055,step(vec3(.0031308),c));
+}
+void main() {
+  if (pass == 0) {
+    vec3 s=vec3(0);
+    for (int i=0;i<4;i++) {
+      vec2 o=vec2(float(i%2),float(i/2))-.5;
+      vec3 c=sampleHDR(uv+2.0*o*texel);
+      float l=max(max(c.r,c.g),c.b);
+      s+=c*(smoothstep(.38,1.48,l)*.25);
+    }
+    frag=encode(s);
+  } else if (pass < 3) {
+    vec2 v=pass == 1 ? vec2(texel.x,0) : vec2(0,texel.y);
+    vec3 c=sampleHDR(uv)*.227027;
+    c+=(sampleHDR(uv+1.384615*v)+sampleHDR(uv-1.384615*v))*.316216;
+    c+=(sampleHDR(uv+3.230769*v)+sampleHDR(uv-3.230769*v))*.070270;
+    frag=encode(c);
+  } else {
+    vec3 c=sampleHDR(uv)+.43*unpackHDR(texture(bloom,uv));
+    vec2 delta=uv-.5;
+    float vignette=1.0-.23*smoothstep(.18,.72,length(delta));
+    c *= exposure*vignette;
+    float peak=max(max(c.r,c.g),c.b);
+    c /= 1.0+.15*peak;
+    vec3 mapped=gammaSRGB(aces(c));
+    float dither=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
+    frag=vec4(clamp(mapped+dither/255.0,0.0,1.0),1);
+  }
+}
+`;
+
+const vertexSource = `#version 300 es
+precision highp float;
+out vec2 uv;
+void main() {
+  vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+  uv=p;
+  gl_Position=vec4(p*2.0-1.0,0,1);
+}`;
+
+const $ = id => document.getElementById(id);
+const canvas = $("space");
+let gl, gpu, contextLost = false;
+let cssWidth = 1, cssHeight = 1;
+let renderScale = .43;
+
+function compile(kind, source, name) {
+  const shader = gl.createShader(kind);
+  gl.shaderSource(shader,source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) {
+    const info = gl.getShaderInfoLog(shader);
+    gl.deleteShader(shader);
+    throw Error(name + "\n" + (info || "编译失败"));
+  }
+  return shader;
+}
+
+function program(fragment, name, keys) {
+  const v = compile(gl.VERTEX_SHADER,vertexSource,"顶点着色器");
+  let f, p;
+  try {
+    f = compile(gl.FRAGMENT_SHADER,fragment,name);
+    p = gl.createProgram();
+    gl.attachShader(p,v);
+    gl.attachShader(p,f);
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p,gl.LINK_STATUS)) {
+      throw Error(name + "\n" + (gl.getProgramInfoLog(p) || "链接失败"));
+    }
+    const uniform = Object.fromEntries(keys.map(k => [k,gl.getUniformLocation(p,k)]));
+    return { p, uniform };
+  } catch (error) {
+    if (p) gl.deleteProgram(p);
+    throw error;
+  } finally {
+    gl.deleteShader(v);
+    if (f) gl.deleteShader(f);
+  }
+}
+
+function freeTargets(list) {
+  for (const t of list) {
+    gl.deleteFramebuffer(t.fbo);
+    gl.deleteTexture(t.tex);
+  }
+}
+
+function target(w,h,floatTarget) {
+  const tex = gl.createTexture(), fbo = gl.createFramebuffer();
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texStorage2D(gl.TEXTURE_2D,1,floatTarget ? gl.RGBA16F : gl.RGBA8,w,h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  const error = gl.getError();
+  if (status !== gl.FRAMEBUFFER_COMPLETE || error !== gl.NO_ERROR) {
+    freeTargets([{tex,fbo}]);
+    throw Error("帧缓冲分配失败 (" + status + "/" + error + ")");
+  }
+  return { tex, fbo, w, h };
+}
+
+function allocate(w,h) {
+  if (gpu.targets[0]?.w === w && gpu.targets[0]?.h === h) return;
+  freeTargets(gpu.targets);
+  gpu.targets = [];
+  const a = Math.max(1,Math.round(w/4)), b = Math.max(1,Math.round(h/4));
+  function make(floatTarget) {
+    const list = [];
+    try {
+      list.push(target(w,h,floatTarget));
+      list.push(target(a,b,floatTarget));
+      list.push(target(a,b,floatTarget));
+      return list;
+    } catch (error) {
+      freeTargets(list);
+      throw error;
+    }
+  }
+  if (gpu.floatTarget) {
+    try {
+      gpu.targets = make(true);
+    } catch {
+      gpu.floatTarget = false;
+    }
+  }
+  if (!gpu.floatTarget) gpu.targets = make(false);
+  gpu.packed = gpu.floatTarget ? 0 : 1;
+  $("engine").textContent = (gpu.floatTarget ? "HDR 16F" : "RGBM HDR") + " · 208 步 · 盘面旋转";
+}
+
+function stageSize() {
+  const rect = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1,2);
+  cssWidth = Math.max(1,rect.width);
+  cssHeight = Math.max(1,rect.height);
+  const room = Math.min(dpr,3072/Math.max(cssWidth,cssHeight));
+  const w = Math.max(1,Math.round(cssWidth*room)), h = Math.max(1,Math.round(cssHeight*room));
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
+}
+
+function passTarget(fbo,w,h) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.viewport(0,0,w,h);
+}
+
+function bindImage(unit,texture) {
+  gl.activeTexture(gl.TEXTURE0+unit);
+  gl.bindTexture(gl.TEXTURE_2D,texture);
+}
+
+function setup() {
+  try {
+    gl = canvas.getContext("webgl2",{
+      antialias:false, alpha:false, depth:false,
+      stencil:false, powerPreference:"high-performance"
+    });
+    if (!gl) throw Error("WebGL2 当前不可用。");
+    const ray = program(traceSource,"测地线着色器",[
+      "eye","rightAxis","upAxis","forwardAxis","beacon","optics","rs","phase","doppler","packed"
+    ]);
+    const post = program(postSource,"后期着色器",["image","bloom","texel","exposure","pass","packed"]);
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.useProgram(post.p);
+    gl.uniform1i(post.uniform.image,0);
+    gl.uniform1i(post.uniform.bloom,1);
+    gpu = { ray, post, vao, targets:[], packed:0, floatTarget:!!gl.getExtension("EXT_color_buffer_float") };
+    $("failure").hidden = true;
+    $("engine").textContent = "着色器编译成功";
+    stageSize();
+  } catch (error) {
+    fail(error.message);
+  }
+}
+
+function fail(reason) {
+  gpu = null;
+  $("failure").hidden = false;
+  $("log").textContent = reason || "渲染设备不可用。";
+  $("engine").textContent = "渲染暂停";
+  $("perf").textContent = "不可用";
+}
+
+canvas.addEventListener("webglcontextlost",event => {
+  event.preventDefault();
+  contextLost = true;
+  fail("WebGL 上下文已断开，等待恢复。");
+});
+canvas.addEventListener("webglcontextrestored",() => { contextLost = false; setup(); });
+$("retry").addEventListener("click",() => location.reload());
+
+const clamp = (v,a,b) => Math.min(b,Math.max(a,v));
+const ease = t => { t=clamp(t,0,1); return t*t*(3-2*t); };
+const mix = (a,b,t) => a+(b-a)*t;
+const norm = p => { const l=Math.hypot(...p); return p.map(x => x/l); };
+const cross = (a,b) => [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const toEye = c => [
+  c.d*Math.cos(c.pitch)*Math.sin(c.yaw),c.d*Math.sin(c.pitch),c.d*Math.cos(c.pitch)*Math.cos(c.yaw)
+];
+
+const views = [
+  { yaw:.30, pitch:.108, d:20.8 },
+  { yaw:1.03, pitch:.19, d:4.7 },
+  { yaw:-.52, pitch:1.43, d:16.6 }
+];
+const params = { spin:1, shift:1, mass:1, exposure:1.02, scale:.75 };
+const realized = { ...views[0] }, goal = { ...views[0] };
+const fixedBeacon = norm(toEye(views[0])).map(v => -v);
+let phase = 0;
+
+function render() {
+  const effective = Math.min(params.scale,$("adaptive").checked ? renderScale : params.scale);
+  const budget = Math.min(effective,Math.sqrt(1.55e6/(canvas.width*canvas.height)));
+  const w = Math.max(1,Math.round(canvas.width*budget)), h = Math.max(1,Math.round(canvas.height*budget));
+  allocate(w,h);
+  const [scene, glowA, glowB] = gpu.targets;
+  const { ray, post, packed } = gpu;
+  const eye = toEye(realized), forward = norm(eye).map(v => -v);
+  const right = norm(cross(forward,[0,1,0])), up = cross(right,forward);
+  const farSource = $("aligned").checked ? forward : fixedBeacon;
+  const aspect = cssWidth/cssHeight;
+  const framing = clamp(1.10/aspect,1,1.58);
+  const aperture = mix(.378*framing,2.48,ease((6.0-realized.d/params.mass)/5.05));
+  gl.bindVertexArray(gpu.vao);
+
+  // 解绑本轮会写入的纹理，防止帧缓冲反馈。
+  bindImage(0,null);
+  bindImage(1,null);
+  passTarget(scene.fbo,scene.w,scene.h);
+  gl.useProgram(ray.p);
+  const u = ray.uniform;
+  gl.uniform3fv(u.eye,eye);
+  gl.uniform3fv(u.forwardAxis,forward);
+  gl.uniform3fv(u.rightAxis,right);
+  gl.uniform3fv(u.upAxis,up);
+  gl.uniform3fv(u.beacon,farSource);
+  gl.uniform2f(u.optics,aspect,aperture);
+  gl.uniform1f(u.rs,params.mass);
+  gl.uniform1f(u.phase,phase);
+  gl.uniform1f(u.doppler,params.shift);
+  gl.uniform1i(u.packed,packed);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+
+  gl.useProgram(post.p);
+  gl.uniform1i(post.uniform.packed,packed);
+  gl.uniform1f(post.uniform.exposure,params.exposure);
+  function blit(index, input, dst) {
+    passTarget(dst?.fbo ?? null,dst?.w ?? canvas.width,dst?.h ?? canvas.height);
+    bindImage(0,input.tex);
+    gl.uniform1i(post.uniform.pass,index);
+    gl.uniform2f(post.uniform.texel,1/input.w,1/input.h);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+  blit(0,scene,glowA);
+  blit(1,glowA,glowB);
+  blit(2,glowB,glowA);
+  bindImage(1,glowA.tex);
+  blit(3,scene,null);
+  return budget;
+}
+
+const definitions = [
+  ["spin","盘面旋转／湍流速率",0,2.5,.01,v=>v.toFixed(2)+"×"],
+  ["shift","多普勒红蓝移",0,2,.01,v=>v.toFixed(2)+"×"],
+  ["mass","引力弯曲 · Rs",.55,1.48,.01,v=>v.toFixed(2)],
+  ["exposure","曝光",.30,2.30,.01,v=>v.toFixed(2)+"×"],
+  ["scale","渲染分辨率上限",.28,1,.01,v=>Math.round(v*100)+"%"]
+];
+for (const [key,name,min,max,step,format] of definitions) {
+  const row = document.createElement("label");
+  const label = document.createElement("span"), out = document.createElement("output");
+  const control = document.createElement("input");
+  row.className = "field";
+  label.textContent = name;
+  Object.assign(control,{type:"range",min,max,step,value:params[key]});
+  control.setAttribute("aria-label",name);
+  out.value = format(params[key]);
+  control.addEventListener("input",() => {
+    params[key] = Number(control.value);
+    out.value = format(params[key]);
+    if (key === "mass") {
+      goal.d = Math.max(goal.d,.985*params.mass);
+      realized.d = Math.max(realized.d,.985*params.mass);
+    }
+  });
+  row.append(label,out,control);
+  $("sliders").append(row);
+}
+if (matchMedia("(max-width:630px)").matches) $("hud").open = false;
+
+const presetButtons = [...document.querySelectorAll("[data-view]")];
+let cruise = false, drag = null, velocity = [0,0], cruiseTime = 0, cruiseBase = goal.pitch;
+const maxPitch = 1.552;
+
+function highlight(index) {
+  presetButtons.forEach((b,i) => b.setAttribute("aria-pressed",String(i === index)));
+}
+
+function toggleCruise(on) {
+  cruise = on;
+  cruiseTime = 0;
+  cruiseBase = goal.pitch;
+  $("cruise").setAttribute("aria-pressed",String(on));
+  if (on) highlight(-1);
+}
+
+$("cruise").addEventListener("click",() => toggleCruise(!cruise));
+presetButtons.forEach((button,i) => button.addEventListener("click",() => {
+  toggleCruise(false);
+  velocity = [0,0];
+  const v = views[i], turn = Math.atan2(Math.sin(v.yaw-realized.yaw),Math.cos(v.yaw-realized.yaw));
+  goal.yaw = realized.yaw+turn;
+  goal.pitch = v.pitch;
+  goal.d = Math.max(v.d,.985*params.mass);
+  highlight(i);
+}));
+
+canvas.addEventListener("pointerdown",event => {
+  if (event.button !== 0 || drag) return;
+  canvas.setPointerCapture(event.pointerId);
+  drag = { id:event.pointerId, x:event.clientX, y:event.clientY, time:event.timeStamp };
+  canvas.classList.add("drag");
+  velocity = [0,0];
+  toggleCruise(false);
+  highlight(-1);
+});
+
+canvas.addEventListener("pointermove",event => {
+  if (drag?.id !== event.pointerId) return;
+  const dx = -.0055*(event.clientX-drag.x), dy = .0055*(event.clientY-drag.y);
+  const dt = Math.max(.009,(event.timeStamp-drag.time)/1000);
+  goal.yaw += dx;
+  goal.pitch = clamp(goal.pitch+dy,-maxPitch,maxPitch);
+  velocity = [clamp(dx/dt,-2.7,2.7),clamp(dy/dt,-2,2)];
+  Object.assign(drag,{x:event.clientX,y:event.clientY,time:event.timeStamp});
+});
+
+function endDrag(event) {
+  if (drag?.id !== event.pointerId) return;
+  if (event.type !== "pointerup" || event.timeStamp-drag.time>110) velocity = [0,0];
+  drag = null;
+  canvas.classList.remove("drag");
+}
+for (const event of ["pointerup","pointercancel","lostpointercapture"]) {
+  canvas.addEventListener(event,endDrag);
+}
+
+canvas.addEventListener("wheel",event => {
+  event.preventDefault();
+  const delta = event.deltaY*(event.deltaMode === 1 ? 14 : event.deltaMode === 2 ? 240 : 1);
+  goal.d = clamp(goal.d*Math.exp(clamp(delta,-260,260)*.00155),.985*params.mass,43);
+  highlight(-1);
+},{passive:false});
+
+let full = false;
+function cinema(on) {
+  document.body.classList.toggle("clean",on);
+  if (on && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+  if (!on && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+}
+document.addEventListener("fullscreenchange",() => {
+  if (full && !document.fullscreenElement) document.body.classList.remove("clean");
+  full = Boolean(document.fullscreenElement);
+});
+$("cinema").addEventListener("click",() => cinema(true));
+$("restore").addEventListener("click",() => cinema(false));
+document.addEventListener("keydown",event => {
+  if (event.key.toLowerCase() !== "h" || event.repeat || event.target.matches?.("input, textarea, select")) return;
+  event.preventDefault();
+  cinema(!document.body.classList.contains("clean"));
+});
+
+let sound, muted = false, soundUnavailable = false;
+function soundLabel() {
+  $("sound").textContent = soundUnavailable ? "声景不可用" : muted ? "开启声音" : sound ? "静音" : "启动声景";
+  $("sound").setAttribute("aria-pressed",String(muted));
+}
+
+function soundLevel() {
+  if (!sound) return;
+  sound.master.gain.setTargetAtTime(muted || document.hidden ? 0 : .105,sound.ac.currentTime,.26);
+}
+
+function unlockSound() {
+  if (soundUnavailable) return;
+  try {
+    if (!sound) {
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      if (!Audio) throw Error("Web Audio");
+      const ac = new Audio();
+      const master = ac.createGain(), lowpass = ac.createBiquadFilter(), bed = ac.createGain();
+      master.gain.value = 0;
+      lowpass.type = "lowpass";
+      lowpass.frequency.value = 145;
+      lowpass.Q.value = .65;
+      bed.connect(lowpass);
+      lowpass.connect(master);
+
+      const echo = ac.createDelay(.35), wet = ac.createGain();
+      const pan = typeof ac.createStereoPanner === "function" ? ac.createStereoPanner() : null;
+      echo.delayTime.value = .17;
+      wet.gain.value = .07;
+      lowpass.connect(echo);
+      echo.connect(wet);
+      wet.connect(master);
+      if (pan) { master.connect(pan); pan.connect(ac.destination); }
+      else master.connect(ac.destination);
+
+      const tones = [34.7,47.6,63.1].map((hz,i) => {
+        const node = ac.createOscillator(), gain = ac.createGain();
+        node.type = "sine";
+        node.frequency.value = hz;
+        gain.gain.value = [.31,.23,.115][i];
+        node.connect(gain);
+        gain.connect(bed);
+        node.start();
+        return [node,hz];
+      });
+
+      const buffer = ac.createBuffer(2,ac.sampleRate*4,ac.sampleRate);
+      let seed = 112893;
+      for (let channel=0;channel<2;channel++) {
+        const data = buffer.getChannelData(channel);
+        let brown = 0;
+        for (let i=0;i<data.length;i++) {
+          seed = (Math.imul(1664525,seed)+1013904223) >>> 0;
+          brown = .982*brown+.018*(2*seed/4294967296-1);
+          const windowing = Math.min(1,i/1600,(data.length-1-i)/1600);
+          data[i] = brown*windowing;
+        }
+      }
+      const rumble = ac.createBufferSource(), noiseGain = ac.createGain();
+      rumble.buffer = buffer;
+      rumble.loop = true;
+      noiseGain.gain.value = .56;
+      rumble.connect(noiseGain);
+      noiseGain.connect(bed);
+      rumble.start();
+
+      const swell = ac.createOscillator(), rate = ac.createGain();
+      swell.frequency.value = .19;
+      rate.gain.value = .18;
+      swell.connect(rate);
+      rate.connect(bed.gain);
+      swell.start();
+      sound = { ac, master, lowpass, pan, wet, tones };
+      soundLabel();
+      soundLevel();
+    }
+    if (sound.ac.state === "suspended") sound.ac.resume().catch(() => {});
+  } catch {
+    soundUnavailable = true;
+    soundLabel();
+  }
+}
+
+function modulateSound() {
+  if (!sound) return;
+  const { ac, lowpass, pan, wet, tones } = sound;
+  const depth = 1-ease((realized.d/params.mass-1)/16);
+  const t = ac.currentTime;
+  lowpass.frequency.setTargetAtTime(mix(155,43,depth),t,.20);
+  wet.gain.setTargetAtTime(mix(.08,.30,depth),t,.30);
+  if (pan) pan.pan.setTargetAtTime(.29*Math.sin(realized.yaw)*(.4+.6*depth),t,.23);
+  tones.forEach(([node,hz],i) => {
+    node.frequency.setTargetAtTime(hz*(1-.18*depth)+1.1*Math.sin(t*.28+i),t,.27);
+  });
+}
+
+document.addEventListener("pointerdown",event => {
+  if (event.target !== $("sound")) unlockSound();
+},{capture:true});
+document.addEventListener("keydown",event => {
+  if (event.target !== $("sound")) unlockSound();
+},{capture:true});
+$("sound").addEventListener("click",() => {
+  if (sound) muted = !muted;
+  else unlockSound();
+  soundLabel();
+  soundLevel();
+});
+document.addEventListener("visibilitychange",soundLevel);
+
+let previous = 0, sampled = 0, sampleStart = 0, nextAudio = 0;
+let currentBudget = renderScale;
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = clamp((now-(previous || now))/1000,0,.064);
+  previous = now;
+  if (document.hidden) { sampled = 0; sampleStart = now; return; }
+
+  if (cruise && !drag) {
+    cruiseTime += dt;
+    goal.yaw += dt*.19;
+    goal.pitch = clamp(cruiseBase + .12*Math.sin(cruiseTime*.47),-maxPitch,maxPitch);
+  } else if (!drag) {
+    goal.yaw += velocity[0]*dt;
+    goal.pitch = clamp(goal.pitch+velocity[1]*dt,-maxPitch,maxPitch);
+    velocity = velocity.map(v => v*Math.exp(-6.5*dt));
+  }
+
+  const smoothing = 1-Math.exp(-dt*8.0);
+  realized.yaw = mix(realized.yaw,goal.yaw,smoothing);
+  realized.pitch = mix(realized.pitch,goal.pitch,smoothing);
+  realized.d = mix(realized.d,goal.d,smoothing);
+  phase += dt*.40*params.spin;
+  if (now > nextAudio) { modulateSound(); nextAudio = now+100; }
+
+  if (!gpu || contextLost) return;
+  try {
+    if (gpu.fence && gl.clientWaitSync(gpu.fence,0,0) !== gl.TIMEOUT_EXPIRED) {
+      gl.deleteSync(gpu.fence);
+      gpu.fence = null;
+    }
+    if (!gpu.fence) {
+      currentBudget = render();
+      gpu.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+      gl.flush();
+      sampled++;
+    }
+  } catch (error) {
+    fail(error.message);
+    return;
+  }
+
+  if (!sampleStart) sampleStart = now;
+  if (now-sampleStart > 1080) {
+    const fps = Math.round(sampled*1000/(now-sampleStart));
+    $("perf").textContent = fps+" FPS · "+Math.round(100*currentBudget)+"%";
+    if ($("adaptive").checked) {
+      if (fps < 51) renderScale = Math.max(.20,Math.min(renderScale,params.scale)*.82);
+      if (fps >= 58) renderScale = Math.min(params.scale,renderScale+.045);
+    }
+    sampled = 0;
+    sampleStart = now;
+  }
+}
+
+new ResizeObserver(stageSize).observe(canvas);
+window.addEventListener("resize",stageSize);
+setup();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

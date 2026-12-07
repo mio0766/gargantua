@@ -1,21 +1,18 @@
-# GARGANTUA · 广义相对论黑洞实时模拟器
+# GARGANTUA · 广义相对论黑洞实时模拟器（双版本对比）
 
-完全零外部依赖的单文件 WebGL2（`GLSL 300 es`）实时光线步进（Raymarching）黑洞模拟器，致敬电影《星际穿越》。
+完全零外部依赖的 WebGL2（`GLSL 300 es`）实时光线步进（Raymarching）黑洞模拟器合集，致敬电影《星际穿越》。
 
-- **在线体验（GitHub Pages）**：https://mio0766.github.io/gargantua/
-- **演示录屏**：[gargantua_demo.webm](./gargantua_demo.webm)
+- **在线对比入口（GitHub Pages）**：https://mio0766.github.io/gargantua/
+- **V1（测地线 + IMAX 横向耀斑）**：https://mio0766.github.io/gargantua/v1.html
+- **V2（各向同性度规 + 自适应 60FPS）**：https://mio0766.github.io/gargantua/v2.html
+- **V1 演示录屏**：[gargantua_demo.webm](./gargantua_demo.webm)
 
-## 核心特性
+## 双版本对比说明
 
-1. **广义相对论引力透镜光线步进**
-   - Velocity Verlet 积分求解零测地线方程，真实弯折黑洞后方的吸积盘上下拱形与光子球边缘环。
-   - 程序化高密度深空星场与银河星云，随视角移动呈现清晰的爱因斯坦环与背景星光切向拖拽畸变。
-2. **体积吸积盘与多普勒聚束**
-   - 多层 3D FBM 与开普勒差动旋转生成丝状等离子体，黑体辐射色温梯度由内向外过渡。
-   - 相对论多普勒聚束（Relativistic Beaming）+ 引力红移，朝向相机旋转侧亮白蓝移、远离侧暗红消光。
-   - `RGBA16F` 多尺度 Gaussian Bloom + IMAX 横向变形耀斑 + Stephen Hill ACES Filmic 色调映射与抖动消色带（无扩展时自动优雅降级）。
-3. **沉浸式 Web Audio 深空声景**
-   - 纯代码实时合成低频引力共鸣、空间混响和声与潮汐噪声，随相机逼近事件视界动态调制低通滤波与混响空间感。
-4. **导演控制台与纯享录屏**
-   - 鼠标拖拽 360° 阻尼轨道旋转、滚轮缩放推进至光子球边缘、电影巡航自动运镜。
-   - 三组预设机位平滑过渡，实时调节自旋速度、多普勒强度、引力弯曲强度、曝光度与渲染分辨率缩放，按 `H` 键隐藏全部 HUD。
+| 维度 | V1 (`v1.html`) | V2 (`v2.html`) |
+| --- | --- | --- |
+| 测地线积分 | Velocity Verlet 积分 + IGN 抖动去条纹 | 各向同性 Schwarzschild 光学度规 208 步中点积分 |
+| 黑体辐射 | 6 段连续色温梯度 + 4 层 3D FBM | Planck 物理辐射公式近似 + `g^4` 多普勒聚束 |
+| 爱因斯坦环 | 全背景星场 + 银河星云随射线弯折畸变 | 星场星云 + 可切换`对齐远源`外圈强爱因斯坦环 |
+| HDR 降级 | `RGBA16F` + 多尺度 Bloom + IMAX 耀斑，异常时单通道直出 | `RGBA16F` 失败时自动切换 `RGBM` (`RGBA8`) + `fenceSync` |
+| 分辨率控制 | 手动 `0.40×–1.25×` 缩放 | 自动反馈`自适应分辨率`（目标 60 FPS） |
