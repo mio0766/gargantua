@@ -1,15 +1,15 @@
-# GARGANTUA · 广义相对论黑洞模拟器（Gemini 4 Neon High vs GPT-6.2 Sol）
+# GARGANTUA · 广义相对论黑洞模拟器（Gemini 4 Neon High vs GPT-6.3 Sol Preview）
 
 使用同一道「零外部依赖单文件 WebGL2（`GLSL 300 es`）实时光线步进黑洞模拟器」提示词生成的同题对比展示。
 
 - **在线分屏对比入口（GitHub Pages）**：https://mio0766.github.io/gargantua/
 - **左侧 · Gemini 4 Neon (High)**：https://mio0766.github.io/gargantua/v1.html
-- **右侧 · GPT-6.2 Sol**：https://mio0766.github.io/gargantua/v2.html
+- **右侧 · GPT-6.3 Sol (Preview)**：https://mio0766.github.io/gargantua/v2.html
 - **并排对比录屏（H.264 MP4）**：[gargantua_split_demo.mp4](./gargantua_split_demo.mp4)
 
 ## 实机对比维度
 
-| 维度 | Gemini 4 Neon (High) (`v1.html`) | GPT-6.2 Sol (`v2.html`) |
+| 维度 | Gemini 4 Neon (High) (`v1.html`) | GPT-6.3 Sol (Preview) (`v2.html`) |
 | --- | --- | --- |
 | 测地线积分 | Velocity Verlet 积分 + IGN 抖动去条纹 | 各向同性 Schwarzschild 光学度规 208 步中点积分 |
 | 黑体辐射 | 6 段连续色温梯度 + 4 层 3D FBM | Planck 物理辐射公式近似 + `g^4` 多普勒聚束 |
